@@ -38,20 +38,93 @@ ALPS_STEM_INSIDE_WIDTH = 0.9; // Ditto
     * flare_base: Whether or not the base of the cross should be flared outward (45° angle, 0.6mm outward) to make keycap insertion easier and also prevent any issues with first layer squish (aka elephant's foot)
 */
 module cherry_cross(depth=4, tolerance=0.1, flare_base=true) {
-    flare_height = 0.4;
-    flare_width = 0.6;
+    flare_rise = 0.25; // How high the chamfer climbs before it meets the walls of the cross
+    flare_width = 0.6; // How much wider than the cross the opening is at the very bottom (0.3 each side)
+    // The outline of the + (counter-clockwise).  Same two bars as the extrusion below.
+    hx = (CHERRY_CROSS_LENGTH+tolerance)/2;      // half length of the - bar
+    hy = (CHERRY_CROSS_X_THICKNESS+tolerance)/2; // half thickness of the - bar
+    vx = (CHERRY_CROSS_Y_THICKNESS+tolerance*2)/2; // half thickness of the | bar
+    vy = (CHERRY_CROSS_LENGTH+tolerance/4)/2;      // half length of the | bar
+    outline = [[hx,-hy],[hx,hy],[vx,hy],[vx,vy],[-vx,vy],[-vx,hy],[-hx,hy],[-hx,-hy],[-vx,-hy],[-vx,-vy],[vx,-vy],[vx,-hy]];
     // NOTE: The 0.001 values sprinkled throughout (and translate() calls) are just to prevent rendering artifacts when previewing
     translate([0,0,-0.001]) linear_extrude(height=depth+0.002) {
         square([CHERRY_CROSS_Y_THICKNESS+tolerance*2, CHERRY_CROSS_LENGTH+tolerance/4], center=true);
         square([CHERRY_CROSS_LENGTH+tolerance, CHERRY_CROSS_X_THICKNESS+tolerance], center=true);
     }
     if (flare_base) {
-        translate([0,0,-0.001]) linear_extrude(height=flare_height, scale=[0.5,0.825]) {
-            square([CHERRY_CROSS_Y_THICKNESS+tolerance*2+flare_width, CHERRY_CROSS_LENGTH+tolerance+flare_width], center=true);
-        }
-        translate([0,0,-0.001]) linear_extrude(height=flare_height, scale=[0.825,0.5]) {
-            square([CHERRY_CROSS_LENGTH+tolerance/4+flare_width, CHERRY_CROSS_X_THICKNESS+tolerance+flare_width], center=true);
-        }
+        // The chamfer is one loft from the + outline pushed out by flare_width/2 at the bottom to just inside
+        // the + at flare_rise.  Every face of it is a flat trapezoid (two triangles) so it doesn't turn into a
+        // mess of skinny triangles the way two overlapping tapered extrusions do.
+        _cherry_cross_flare(outline, flare_width/2, flare_rise, z_bottom=-0.001);
+    }
+}
+
+// Lofts an orthogonal (all 90 degree corners), counter-clockwise outline from `grow` outward at z_bottom to just inside it at z_bottom+rise
+module _cherry_cross_flare(outline, grow, rise, z_bottom=0) {
+    n = len(outline);
+    // Mitered offset: each corner moves by the sum of its two edges' outward normals
+    function normal(i) = let(a=outline[i], b=outline[(i+1)%n], d=b-a, l=norm(d)) [d[1]/l, -d[0]/l];
+    function moved(i, dist) = outline[i] + dist*(normal((i+n-1)%n)+normal(i));
+    pts = concat(
+        [for (i=[0:n-1]) concat(moved(i, grow), z_bottom)],
+        [for (i=[0:n-1]) concat(moved(i, -0.02), z_bottom+rise)]);
+    faces = concat(
+        [[for (i=[0:n-1]) i]],                       // bottom
+        [[for (i=[n-1:-1:0]) i+n]],                  // top
+        [for (i=[0:n-1]) [i, i+n, (i+1)%n+n, (i+1)%n]]); // the 12 chamfer faces
+    polyhedron(points=pts, faces=faces, convexity=4);
+}
+
+
+/* THE LEVITATOR, BUILT IN: a magnet holder that is part of the keycap's stem.  It does the same job as
+   Void_Switch's levitator.scad: the magnet sits diagonally off the stem (offset on X *and* Y from the
+   center of the cross) with its face flush with the bottom of the stem, so it hovers over the magnet in
+   the switch's sheath and pushes back against it.  The offset is in the same frame as cherry_cross() so
+   it matches levitator.scad's magnet_distance (that one is the same number on both axes).
+
+   The settings come in through the special variable $levitator (so the profile wrappers don't all have to
+   pass them along):  [magnet_diameter, magnet_height, [x,y] offset, diameter_tolerance, height_tolerance, wall]
+   A magnet_diameter of 0 (or no $levitator) means "off" and the stem is generated exactly as before.
+
+   It is built right into stem_box_cherry() instead of being added afterward:
+     * the post is hulled with a holder that tapers with it (same stem_taper), so the holder flows into the post
+     * a column carries the holder up through the stem's topper to the roof, so it fuses with the keycap
+     * the pocket is cut out of everything stem_box_cherry() makes (the undershelf, walls, post, topper)
+*/
+function levitator_on() = is_list($levitator) && $levitator[0] > 0;
+function _lev_d()    = $levitator[0];
+function _lev_h()    = $levitator[1];
+function _lev_off()  = $levitator[2];
+function _lev_dtol() = $levitator[3];
+function _lev_htol() = $levitator[4];
+function _lev_wall() = $levitator[5];
+
+// The holder's footprint at the bottom of the stem (tapered like the post)
+module levitator_frustum(inset, depth, stem_taper=0) {
+    holder_d = _lev_d()+_lev_dtol()+_lev_wall()*2;
+    translate([_lev_off()[0], _lev_off()[1], inset])
+        cylinder(d1=holder_d, d2=holder_d+2*depth*tan(stem_taper), h=depth); // Global $fn on purpose: a finer one makes the hull's sloped sides a mess of skinny triangles
+}
+
+// Straight column that carries the holder from the top of the post up to the roof
+module levitator_column(z_bottom, z_top) {
+    if (levitator_on() && z_top > z_bottom)
+        translate([_lev_off()[0], _lev_off()[1], z_bottom])
+            cylinder(d=_lev_d()+_lev_dtol()+_lev_wall()*2, h=z_top-z_bottom);
+}
+
+// Hulls the stem's post (the children) with the holder so they're one smooth piece.  Plain children when off.
+module levitator_blend(inset, depth, stem_taper=0) {
+    if (levitator_on()) hull() { children(); levitator_frustum(inset, depth, stem_taper); }
+    else children();
+}
+
+module levitator_pocket(inset, locations=[[0,0,0]], key_rotation=[0,0,0]) {
+    if (levitator_on()) {
+        rotate(key_rotation) for (loc=locations)
+            translate(loc) translate([_lev_off()[0], _lev_off()[1], inset-0.01])
+                // Own $fn: a coarse global one would shrink the pocket by more than 0.01mm
+                cylinder(d=_lev_d()+_lev_dtol(), h=_lev_h()+_lev_htol()+0.01, $fn=128);
     }
 }
 
@@ -62,7 +135,9 @@ module stem_top(key_height, key_length, key_width, dish_depth, dish_thickness, t
     dish_z=0, dish_fn=32, dish_corner_fn=64, dish_tilt_curve=false,
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
-    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false) {
+    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     // Generate a top layer that spans the entire width of the keycap so we have something legends can print on
     // NOTE: We generate it similarly to poly_keycap()'s trapezoidal interior cutout so we have a precise fit
     // Give the "undershelf" a distinct color so you know it's there and not the same as the keycap:
@@ -92,7 +167,9 @@ module stem_top(key_height, key_length, key_width, dish_depth, dish_thickness, t
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                 if (wall_extra != 0) { // Stem will get its own walls
                     translate([0,0,-0.001]) _poly_keycap(
                         height=key_height-wall_thickness/2-wall_extra+inverted_dish_adjustment,
@@ -113,7 +190,9 @@ module stem_top(key_height, key_length, key_width, dish_depth, dish_thickness, t
                         corner_radius=key_corner_radius/2,
                         corner_radius_curve=corner_radius_curve,
                         polygon_rotation=polygon_rotation,
-                        dish_invert=dish_invert);
+                        dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                 } else { // Cancel out the operation by removing the top/sides entirely
                     translate([0,0,0]) _poly_keycap(
                         height=key_height-wall_thickness,
@@ -134,7 +213,9 @@ module stem_top(key_height, key_length, key_width, dish_depth, dish_thickness, t
                         corner_radius=key_corner_radius/2,
                         corner_radius_curve=corner_radius_curve,
                         polygon_rotation=polygon_rotation,
-                        dish_invert=dish_invert);
+                        dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                 }
                 translate([0,0,-key_height/2]) // Cut off bottom
                     cube([key_length*2, key_width*2, key_height], center=true);
@@ -177,7 +258,12 @@ module stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thick
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
     polygon_rotation=false, dish_invert=false,
-    uniform_wall_thickness=false, legend_backing=true) {
+    uniform_wall_thickness=false, legend_backing=true,
+    corner_radius_lock=false,
+    profile=[],
+    // stem_taper: degrees off the post's axis; makes the post a frustum instead of a
+    // straight column, so its underside is printable when the cap is printed on its side
+    stem_taper=0) {
     left_support = side_supports[0];
     right_support = side_supports[1];
     front_support = side_supports[2];
@@ -186,14 +272,15 @@ module stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thick
     // NOTE: We generate it similarly to poly_keycap()'s trapezoidal interior cutout so we have a precise fit
     // Give the "undershelf" a distinct color so you know it's there and not the same as the keycap:
 //    color("#620093") // Purple
+    difference() { union() { // (The levitator's pocket gets cut out of everything below)
     rotate(key_rotation)
         if (uniform_wall_thickness) {
             difference() {
                 _poly_keycap(
                 // Since this is an interior cutout sort of thing we need to cut the height down slightly so there's some overlap
                     height=key_height-wall_thickness,
-                    length=key_length-wall_thickness*2,
-                    width=key_width-wall_thickness*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference-wall_thickness,
                     dish_tilt=dish_tilt,
@@ -207,14 +294,16 @@ module stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thick
                     polygon_edges=polygon_edges, polygon_curve=polygon_curve,
                     dish_type=dish_type,
                     dish_division_x=dish_division_x, dish_division_y=dish_division_y,
-                    corner_radius=key_corner_radius/1.25,
+                    corner_radius=len(profile) ? key_corner_radius : key_corner_radius/1.25,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, wall_thickness));
                 translate([0,0,-0.001]) _poly_keycap(
                     height=key_height-wall_thickness-wall_extra,
-                    length=key_length-wall_thickness*2-wall_extra*2,
-                    width=key_width-wall_thickness*2-wall_extra*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2-wall_extra*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2-wall_extra*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference-wall_thickness,
                     dish_tilt=dish_tilt,
@@ -228,10 +317,12 @@ module stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thick
                     polygon_edges=polygon_edges, polygon_curve=polygon_curve,
                     dish_type=dish_type,
                     dish_division_x=dish_division_x, dish_division_y=dish_division_y,
-                    corner_radius=key_corner_radius/1.25,
+                    corner_radius=len(profile) ? key_corner_radius : key_corner_radius/1.25,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, (wall_thickness+wall_extra)));
                 translate([0,0,-key_height/2]) // Cut off bottom
                     cube([key_length*2, key_width*2, key_height], center=true);
                 if (wall_inset) {
@@ -347,7 +438,13 @@ module stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thick
             polygon_rotation=polygon_rotation,
             dish_invert=dish_invert,
             uniform_wall_thickness=uniform_wall_thickness,
-            legend_backing=legend_backing);
+            legend_backing=legend_backing,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+            stem_taper=stem_taper);
+    }
+    }
+    levitator_pocket(inset, locations, key_rotation);
     }
 }
 
@@ -358,10 +455,24 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
     polygon_rotation=false, dish_invert=false,
-    uniform_wall_thickness=false, legend_backing=false) {
+    uniform_wall_thickness=false, legend_backing=false,
+    corner_radius_lock=false,
+    profile=[],
+    // stem_taper: degrees off the post's axis; makes the post a frustum instead of a
+    // straight column, so its underside is printable when the cap is printed on its side
+    stem_taper=0) {
     extrusion_width = 0.45;
     length = CHERRY_CYLINDER_DIAMETER-outside_tolerance_x*2;
     width = CHERRY_CYLINDER_DIAMETER-outside_tolerance_y*2;
+    /* stem_taper turns the post into a truncated pyramid: `length`x`width` at the tip,
+       widening toward the keycap.  Printed on its side the post is a horizontal column
+       whose underside is a 90-degree overhang; sloping it means the underside climbs at
+       stem_taper degrees instead, so at 45 it is self-supporting and needs no side
+       support.  Nothing is removed from the tip, so the thin wall over the cherry cross
+       (~0.7mm at the arm tips) is untouched. */
+    taper_extra = depth*tan(stem_taper);
+    post_top_l = length + taper_extra*2;
+    post_top_w = width + taper_extra*2;
     support_dia = 7; // Size of the removable "flat thing" (bigger == easier to grab/remove with a tool)
     left_support = side_supports[0];
     right_support = side_supports[1];
@@ -372,8 +483,9 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
         // Generate the top part of the stem that connects to the underside of the keycap
         if (uniform_wall_thickness) {
             translate(location) difference() {
-                translate([0,0,depth/2+inset])
-                    squarish_rpoly(xy=[length,width], h=depth, r=corner_radius, center=true);
+                levitator_blend(inset, depth, stem_taper) translate([0,0,depth/2+inset])
+                    squarish_rpoly(xy1=[length,width], xy2=[post_top_l,post_top_w],
+                        h=depth, r=corner_radius, center=true);
                 translate([0,0,inset])
                     cherry_cross(tolerance=inside_tolerance, flare_base=true);
             }
@@ -385,10 +497,13 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
                   stem_topper_height/2+inset+depth])
                     union() {
                         squarish_rpoly(
-                            xy1=[length,width],
+                            xy1=[post_top_l,post_top_w],
                             xy2=[key_length/1.5,key_width/1.5],
                             h=stem_topper_height,
                             r=corner_radius, center=true);
+            // The levitator's column (its position is relative to the stem, not to this centered union):
+                        translate([0,0,-(stem_topper_height/2+inset+depth)])
+                            levitator_column(inset+depth-0.01, inset+depth+stem_topper_height);
             // This part gives legends something to rest on so there's no holes:
                         if (legend_backing) {
                             translate([0,0,-stem_topper_height/2-inset-depth+key_height-dish_depth-wall_thickness/2])
@@ -403,8 +518,8 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
                 _poly_keycap(
                 // wall_thickness gets reduced a smidge to ensure there's *some* overlap
                     height=key_height-wall_thickness/2,
-                    length=key_length-wall_thickness*1.5,
-                    width=key_width-wall_thickness*1.5,
+                    length=len(profile) ? key_length : key_length-wall_thickness*1.5,
+                    width=len(profile) ? key_width : key_width-wall_thickness*1.5,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference, dish_tilt=dish_tilt,
                     dish_tilt_curve=dish_tilt_curve,
@@ -417,15 +532,18 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
                     polygon_edges=polygon_edges, polygon_curve=polygon_curve,
                     dish_type=dish_type,
                     dish_division_x=dish_division_x, dish_division_y=dish_division_y,
-                    corner_radius=key_corner_radius/2,
+                    corner_radius=len(profile) ? key_corner_radius : key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, wall_thickness*0.75));
             }
         } else { // Non-uniform wall thickness
             translate(location) difference() {
-                translate([0,0,depth/2+inset])
-                    squarish_rpoly(xy=[length,width], h=depth, r=corner_radius, center=true);
+                levitator_blend(inset, depth, stem_taper) translate([0,0,depth/2+inset])
+                    squarish_rpoly(xy1=[length,width], xy2=[post_top_l,post_top_w],
+                        h=depth, r=corner_radius, center=true);
                 translate([0,0,inset])
                     cherry_cross(tolerance=inside_tolerance, flare_base=true);
             }
@@ -438,6 +556,7 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
                         xy2=[length+1,width+1],
                         h=stem_topper_height,
                         r=corner_radius, center=true);
+                levitator_column(inset+depth-0.01, inset+depth+stem_topper_height);
             }
 //          color("#005500") // Green
             if (flat_support && inset > 0) { // Generate the support bits that go under the stem
@@ -472,9 +591,13 @@ module _stem_box_cherry(key_height, key_length, key_width, dish_depth, dish_thic
                     if (locations[loc][1] != 0) {
                         // Only need to move them if they're Y (left/right) stems
                         translate([locations[loc][0],locations[loc][1],0])
-                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="box_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="box_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     } else {
-                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="box_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_tilt_curve=dish_tilt_curve, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="box_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_tilt_curve=dish_tilt_curve, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     }
                 }
         }
@@ -488,7 +611,9 @@ module stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_thi
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
     polygon_rotation=false, dish_invert=false,
-    uniform_wall_thickness=false) {
+    uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     left_support = side_supports[0];
     right_support = side_supports[1];
     front_support = side_supports[2];
@@ -502,8 +627,8 @@ module stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_thi
                 _poly_keycap(
                 // Since this is an interior cutout sort of thing we need to cut the height down slightly so there's some overlap
                     height=key_height-wall_thickness,
-                    length=key_length-wall_thickness*2,
-                    width=key_width-wall_thickness*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference, dish_tilt=dish_tilt,
                     dish_tilt_curve=dish_tilt_curve,
@@ -519,11 +644,13 @@ module stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_thi
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, wall_thickness));
                 translate([0,0,-0.001]) _poly_keycap(
                     height=key_height-wall_thickness-wall_extra,
-                    length=key_length-wall_thickness*2-wall_extra*2,
-                    width=key_width-wall_thickness*2-wall_extra*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2-wall_extra*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2-wall_extra*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference, dish_tilt=dish_tilt,
                     dish_tilt_curve=dish_tilt_curve,
@@ -539,7 +666,9 @@ module stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_thi
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, (wall_thickness+wall_extra)));
                 translate([0,0,-key_height/2]) // Cut off bottom
                     cube([key_length*2, key_width*2, key_height], center=true);
                 if (wall_inset) {
@@ -652,7 +781,9 @@ module stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_thi
             corner_radius_curve=corner_radius_curve,
             polygon_rotation=polygon_rotation,
             dish_invert=dish_invert,
-            uniform_wall_thickness=uniform_wall_thickness);
+            uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
     }
 }
 
@@ -662,7 +793,9 @@ module _stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_th
     dish_z=-0.75, dish_fn=32, dish_corner_fn=64, dish_tilt_curve=false,
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
-    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false) {
+    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     extrusion_width = 0.45;
     length = CHERRY_CYLINDER_DIAMETER-outside_tolerance;
     width = CHERRY_CYLINDER_DIAMETER-outside_tolerance;
@@ -709,7 +842,9 @@ module _stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_th
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
             }
         } else { // Non-uniform wall thickness
             translate(location) difference() {
@@ -763,9 +898,13 @@ module _stem_round_cherry(key_height, key_length, key_width, dish_depth, dish_th
                     if (locations[loc][1] != 0) {
                         // Only need to move them if they're Y (left/right) stems
                         translate([locations[loc][0],locations[loc][1],0])
-                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="round_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance=outside_tolerance, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="round_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance=outside_tolerance, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     } else {
-                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="round_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance=outside_tolerance, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_tilt_curve=dish_tilt_curve, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="round_cherry", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance=outside_tolerance, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_tilt_curve=dish_tilt_curve, polygon_edges=polygon_edges, dish_type=dish_type, dish_division_x=dish_division_x, dish_division_y=dish_division_y, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     }
                 }
         }
@@ -781,7 +920,9 @@ module stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness, 
     polygon_rotation=false, dish_invert=false,
     hollow=false, // Alps-specific thing: Should the interior of the stem be hollow?
     // NOTE: Only the rare low-profile SKFL switches need the stem to be hollow
-    uniform_wall_thickness=false) {
+    uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     left_support = side_supports[0];
     right_support = side_supports[1];
     front_support = side_supports[2];
@@ -796,8 +937,8 @@ module stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness, 
                 _poly_keycap(
                 // Since this is an interior cutout sort of thing we need to cut the height down slightly so there's some overlap
                     height=key_height-wall_thickness,
-                    length=key_length-wall_thickness*2,
-                    width=key_width-wall_thickness*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference, dish_tilt=dish_tilt,
                     dish_tilt_curve=dish_tilt_curve,
@@ -813,11 +954,13 @@ module stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness, 
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, wall_thickness));
                 translate([0,0,-0.001]) _poly_keycap(
                     height=key_height-wall_thickness-wall_extra,
-                    length=key_length-wall_thickness*2-wall_extra*2,
-                    width=key_width-wall_thickness*2-wall_extra*2,
+                    length=len(profile) ? key_length : key_length-wall_thickness*2-wall_extra*2,
+                    width=len(profile) ? key_width : key_width-wall_thickness*2-wall_extra*2,
                     wall_thickness=wall_thickness,
                     top_difference=top_difference, dish_tilt=dish_tilt,
                     dish_tilt_curve=dish_tilt_curve,
@@ -833,7 +976,9 @@ module stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness, 
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=offset_profile(profile, (wall_thickness+wall_extra)));
                 translate([0,0,-key_height/2]) // Cut off bottom
                     cube([key_length*2, key_width*2, key_height], center=true);
                 if (wall_inset) {
@@ -949,7 +1094,9 @@ module stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness, 
             polygon_rotation=polygon_rotation,
             dish_invert=dish_invert,
             hollow=hollow,
-            uniform_wall_thickness=uniform_wall_thickness);
+            uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
     }
 }
 
@@ -963,7 +1110,9 @@ module _stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness,
     dish_z=-0.75, dish_fn=32, dish_corner_fn=64, dish_tilt_curve=false,
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, key_corner_radius=0.5, corner_radius_curve=0,
-    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false) {
+    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     extrusion_width = 0.45; // TEMP (for now)
     length = ALPS_STEM_LENGTH-outside_tolerance_x*2;
     width = ALPS_STEM_WIDTH-outside_tolerance_y*2;
@@ -1021,7 +1170,9 @@ module _stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness,
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
             }
         } else { // Non-uniform wall thickness
             translate(location) difference() {
@@ -1074,11 +1225,53 @@ module _stem_alps(key_height, key_length, key_width, dish_depth, dish_thickness,
                     if (locations[loc][1] != 0) {
                         // Only need to move them if they're Y (left/right) stems
                         translate([locations[loc][0],locations[loc][1],0])
-                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="alps", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_type=dish_type, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_division_x=dish_division_x, dish_division_y=dish_division_y, polygon_edges=polygon_edges, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                            stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="alps", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, wall_tolerance=wall_tolerance, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_type=dish_type, dish_tilt=dish_tilt, dish_tilt_curve=dish_tilt_curve, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_division_x=dish_division_x, dish_division_y=dish_division_y, polygon_edges=polygon_edges, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     } else {
-                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="alps", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_type=dish_type, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_tilt_curve=dish_tilt_curve, dish_division_x=dish_division_x, dish_division_y=dish_division_y, polygon_edges=polygon_edges, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness);
+                        stem_support(key_height, key_length, key_width, dish_depth, dish_thickness, top_difference, key_corner_radius=key_corner_radius, stem_type="alps", stem_depth=depth, wall_thickness=wall_thickness, wall_extra=wall_extra, wall_inset=wall_inset, top_x=top_x, top_y=top_y, outside_tolerance_x=outside_tolerance_x, outside_tolerance_y=outside_tolerance_y, inset=inset, top_thickness=top_thickness, side_support_thickness=side_support_thickness, side_supports=side_supports, support_distance=support_distance, location=locations[loc], locations=locations, key_rotation=key_rotation, polygon_layers=polygon_layers, polygon_layer_rotation=polygon_layer_rotation, polygon_curve=polygon_curve, dish_type=dish_type, dish_tilt=dish_tilt, dish_x=dish_x, dish_y=dish_y, dish_z=dish_z, dish_fn=dish_fn, dish_corner_fn=dish_corner_fn, dish_tilt_curve=dish_tilt_curve, dish_division_x=dish_division_x, dish_division_y=dish_division_y, polygon_edges=polygon_edges, corner_radius=key_corner_radius, corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation, dish_invert=dish_invert, uniform_wall_thickness=uniform_wall_thickness,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
                     }
                 }
+        }
+    }
+}
+
+
+
+/* A 45-degree teardrop added to the OUTSIDE of a cherry post, on the down-facing side.
+
+   Printed on its side, the post is a horizontal ~5.5mm cylinder that starts in mid-air off
+   a vertical wall -- a 90-degree overhang, which is what side_supports exists to prop up.
+   This hangs a wedge off that face instead: it starts from an edge and widens at 45
+   degrees, so it prints unsupported and stays part of the keycap rather than being snapped
+   off.  Nothing is removed, so the thin wall over the cherry cross (only ~0.7mm at the arm
+   tips) is untouched.
+
+   `side` picks the face exactly like side_supports does: [left(-X), right(+X), front(-Y),
+   back(+Y)].  `size` is how far the wedge sticks out; 0 means "however far it takes to
+   cover the whole face at 45 degrees", which is half the post's width.
+
+   NOTE: this grows the stem's footprint on that side.  Fine for a switch you designed
+   yourself; check clearance against the switch housing before using it on Cherry MX.
+*/
+module stem_teardrop(depth=4, inset=0, size=0, side=[0,0,0,0],
+                     outside_tolerance_x=0.2, outside_tolerance_y=0.2,
+                     locations=[[0,0,0]], key_rotation=[0,0,0]) {
+    hx = (CHERRY_CYLINDER_DIAMETER-outside_tolerance_x*2)/2;
+    hy = (CHERRY_CYLINDER_DIAMETER-outside_tolerance_y*2)/2;
+    angles = [180, 0, 270, 90]; // left, right, front, back
+    rotate(key_rotation) {
+        for (loc=locations) translate(loc) {
+            for (i=[0:3]) if (side[i]) {
+                h = (i < 2) ? hx : hy; // half-width of the face we hang off
+                w = (i < 2) ? hy : hx; // half-width across that face
+                t = size ? size : w;   // full 45-degree coverage by default
+                rotate([0,0,angles[i]])
+                    translate([0,0,inset]) linear_extrude(height=depth)
+                        polygon([[h-0.01,-t],[h-0.01,t],[h+t,0]]);
+            }
         }
     }
 }
@@ -1090,7 +1283,9 @@ module stem_support(key_height, key_length, key_width, dish_depth, dish_thicknes
     dish_z=-0.75, dish_fn=32, dish_corner_fn=64, dish_tilt_curve=false,
     dish_division_x=4, dish_division_y=1,
     polygon_edges=4, dish_type="cylinder", corner_radius=0.5, corner_radius_curve=0,
-    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false) {
+    polygon_rotation=false, dish_invert=false, uniform_wall_thickness=false,
+    corner_radius_lock=false,
+    profile=[]) {
     extrusion_width = 0.45;
     box_cherry_length = CHERRY_CYLINDER_DIAMETER-outside_tolerance_x*2;
     box_cherry_width = CHERRY_CYLINDER_DIAMETER-outside_tolerance_y*2;
@@ -1134,7 +1329,9 @@ module stem_support(key_height, key_length, key_width, dish_depth, dish_thicknes
                     corner_radius=key_corner_radius/2,
                     corner_radius_curve=corner_radius_curve,
                     polygon_rotation=polygon_rotation,
-                    dish_invert=dish_invert);
+                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile);
             } else {
                 // NOTE: Using the interior stem cutout sizing with wall_extra*2 below because it works with both regular stems and snap-fit stems
                 squarish_rpoly(
@@ -1312,7 +1509,7 @@ module stem_support(key_height, key_length, key_width, dish_depth, dish_thicknes
 //    inside_tolerance=inside_tolerance,
 //    inset=inset,
 //    flat_support=flat_support,
-//    top_thickness=top_thickness);
+//    top_thickness=top_thickness,
     
 //stem_box_cherry_module( // Generate the normal stem
 //    key_height=key_height,

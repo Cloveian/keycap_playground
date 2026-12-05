@@ -68,8 +68,10 @@ KEY_UNIT = 19.05; // Square that makes up the entire space of a key
 BETWEENSPACE = 0.8; // The Betweenspace:  The void between realms...  And keycaps (for an 18.25mm keycap)
 
 // BASIC KEYCAP PARAMETERS
-// If you want to make a keycap using a common profile set this to one of: dcs, dss, dsa, kat, kam, riskeycap, gem:
-KEY_PROFILE = "riskeycap"; // [riskeycap, gem, dsa, dcs, dss, kat, kam]
+// If you want to make a keycap using a common profile set this to one of: dcs, dss, dsa, kat, kam, xda, mbk, riskeycap, gem:
+KEY_PROFILE = "riskeycap"; // [riskeycap, gem, dsa, dcs, dss, kat, kam, xda, mbk]
+// NOTE: "mbk" is a low profile (3.84mm) cap.  It's only the keycap -- there's no Choc
+// stem in this library, and an MX stem needs a lot of KEY_HEIGHT_EXTRA to fit under it.
 // Any value other than a supported profile (e.g. "dsa") will use the globals specified below.  In other words, an empty KEY_PROFILE means "just use the values specified here in this file."
 KEY_ROW = 1; // NOTE: For a spacebar make sure you also set DISH_INVERT=true
 // Some settings override profile settings but most will be ignored (if using a profile)
@@ -90,6 +92,13 @@ KEY_TOP_X = 0; // Move the keycap's top on the X axis (controls skew left/right)
 KEY_TOP_Y = 0; // Move the keycap's top on the Y axis (controls skew forward/backward)
 WALL_THICKNESS = 0.45*2.25; // Default: 0.45 extrusion width * 2.25 (nice and thick; feels/sounds good). NOTE: STEM_SIDES_WALL_THICKNESS gets added to this.
 UNIFORM_WALL_THICKNESS = true; // Much more expensive rendering but the material under the dish will match the sides (even the shape of the dish will be matched)
+// Draft angle for the keycap's INNER walls: degrees off vertical, widening toward the open
+// bottom.  Square inner walls become a flat ceiling laid over air when the cap is printed
+// on its side; at 45 that becomes a slope instead.  Walls stay WALL_THICKNESS at the open
+// bottom and thicken toward the roof by tan(angle) per mm, so this trades material (and
+// light transmission) for printability.
+// NOTE: mbk profile only.  Above ~40 it also disables the profile's interior fillet.
+WALL_TAPER = 0; // [0:1:60]
 // NOTE: UNIFORM_WALL_THICKNESS uses WALL_THICKNESS instead of DISH_THICKNESS. So DISH_THICKNESS will be ignored if you enable this option.
 
 // DO THE DISHES!
@@ -100,7 +109,9 @@ DISH_TYPE = "sphere"; // "inv_pyramid", "cylinder", "sphere" (aka "domed"), anyt
 // NOTE: inv_pyramid doesn't work for making spacbars (kinda, "duh")
 DISH_DEPTH = 1; // Distance between the top sides and the bottommost point in the dish (set to 0 for flat top)
 // NOTE: When DISH_INVERT is true DISH_DEPTH becomes more like, "how far dish protrudes upwards"
-DISH_THICKNESS = 1; // Amount of material that will be placed under the bottommost part of the dish (Note: only used if UNIFORM_WALL_THICKNESS is false)
+// Amount of material placed under the bottommost part of the dish (used when
+// UNIFORM_WALL_THICKNESS is false, and by the mbk profile as its roof thickness)
+DISH_THICKNESS = 1; // [0:0.1:4]
 // NOTE: If you make DISH_THICKNESS too small legends might not print properly--even with a tiny nozzle.  In other words, a thick keycap top makes for nice clean (3D printed) legends.
 // NOTE: Also, if you're printing white keycaps with transparent legends you want a thick dish (1.2+) to darken the non-transparent parts of the keycap
 DISH_TILT = 0; // How to rotate() the dish of the key (on the Y axis)
@@ -144,7 +155,34 @@ BOX_CHERRY_STEM_CORNER_RADIUS = 0.5;
 // Convert to one variable to rule them all (down below):
 STEM_CORNER_RADIUS = STEM_TYPE=="alps" ? ALPS_STEM_CORNER_RADIUS : BOX_CHERRY_STEM_CORNER_RADIUS;
 // NOTE ABOUT STEM STRENGTH AND ACCURACY: Printing stems upright/flat with a 0.4mm nozzle is troublesome.  They work OK but they're usually quite tight.  It's better to print keys on their side (front or left/right) so that the layer lines run at an angle to the switch stem; they end up more accurate *and* much, much stronger.
-STEM_INSET = 1; // How far to inset the stem (set to 0 to have the stem rest on the build plate which means you won't need supports when printing flat)
+// How far to inset the stem.  0 rests it on the build plate (no supports needed when
+// printing flat).  NEGATIVE hangs the stem below the skirt, which is how a short cap
+// like the mbk profile buys enough depth for an MX stem.
+STEM_INSET = 1; // [-4:0.1:4]
+// Taper the stem into a truncated pyramid instead of a straight column: degrees off the
+// stem's axis, widening toward the keycap.  Printed on its side a straight post is a
+// horizontal column whose underside is a 90 degree overhang; at 45 that underside climbs
+// at 45 degrees instead and needs no STEM_SIDE_SUPPORTS.  Costs width -- at STEM_HEIGHT=3,
+// 45 degrees takes the post from 5.37mm at the tip to 11.37mm where it meets the cap.
+// NOTE: mbk profile + "box_cherry" only; other profiles ignore it.
+STEM_TAPER = 0; // [0:1:60]
+// MAGNETIC LEVITATOR: a magnet holder built into the stem (same job as Void_Switch's levitator.scad).  The magnet
+// sits diagonally off the stem with its face flush with the bottom of the stem, over the magnet in the switch's sheath.
+// 0 = off (no magnet holder).  Use 3 for 3x1mm magnets, 4 for 4x2mm, etc.
+LEVITATOR_MAGNET_DIAMETER = 0; // [0:0.01:6]
+// Height/thickness of the magnet
+LEVITATOR_MAGNET_HEIGHT = 1; // [0.5:0.01:3]
+// Distance of the magnet from the center of the stem on X and Y.  Same frame as the '+', so it matches levitator.scad's
+// MAGNET_DISTANCE (that number on both axes) and Void_Switch's SENSOR_OFFSET.  Flip a sign to move it to another corner.
+LEVITATOR_MAGNET_OFFSET = [3.1, 3.1]; // [-8:0.01:8]
+// 0 is snug (the magnet gets pressed in)
+LEVITATOR_MAGNET_DIAMETER_TOLERANCE = 0; // [-0.2:0.01:0.5]
+// Extra depth in the pocket (the magnet doesn't sit exactly flush)
+LEVITATOR_MAGNET_HEIGHT_TOLERANCE = 0.2; // [0:0.01:0.6]
+// Thickness of the wall around the magnet and over its back
+LEVITATOR_MAGNET_WALL_THICKNESS = 0.8; // [0.4:0.01:2]
+// NOTE: The pocket's depth + LEVITATOR_MAGNET_WALL_THICKNESS has to fit under the keycap's roof (that's STEM_INSET + the stem's height + roof).
+
 STEM_FLAT_SUPPORT = false; // Add built-in support for the stem when printing flat (if inset)
 STEM_SIDE_SUPPORT_THICKNESS = 1; // 1 works well for most things
 // This controls which sides get (internal, under-the-top) stem supports (for printing on the side):
@@ -640,6 +678,29 @@ module handle_render(what, legends) {
                         homing_dot_z=HOMING_DOT_Z,
                         key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
                         uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG);
+        } else if (KEY_PROFILE == "mbk") {
+            just_legends(height=KEY_HEIGHT+KEY_HEIGHT_EXTRA,
+                dish_tilt=DISH_TILT, dish_tilt_curve=false, 
+                polygon_layers=POLYGON_LAYERS, legends=legends,
+                legend_font_sizes=LEGEND_FONT_SIZES, legend_fonts=LEGEND_FONTS,
+                legend_trans=LEGEND_TRANS, legend_trans2=LEGEND_TRANS2,
+                legend_scale=LEGEND_SCALE,
+                legend_rotation=LEGEND_ROTATION, legend_rotation2=LEGEND_ROTATION2,
+                legend_underset=LEGEND_UNDERSET, key_rotation=KEY_ROTATION)
+                    MBK_keycap(row=KEY_ROW, length=KEY_LENGTH, width=KEY_WIDTH,
+                        height_extra=KEY_HEIGHT_EXTRA,
+                        wall_thickness=WALL_THICKNESS,
+                        polygon_layers=POLYGON_LAYERS,
+                        dish_fn=DISH_FN, dish_thickness=DISH_THICKNESS,
+                        dish_corner_fn=DISH_CORNER_FN,
+                        visualize_legends=VISUALIZE_LEGENDS,
+                        homing_dot_length=HOMING_DOT_LENGTH,
+                        homing_dot_width=HOMING_DOT_WIDTH,
+                        homing_dot_x=HOMING_DOT_X, homing_dot_y=HOMING_DOT_Y,
+                        homing_dot_z=HOMING_DOT_Z,
+                        key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
+                        uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG,
+                        wall_taper=WALL_TAPER);
         } else {
             just_legends(height=KEY_HEIGHT+KEY_HEIGHT_EXTRA,
                 dish_tilt=DISH_TILT, dish_tilt_curve=DISH_TILT_CURVE,
@@ -958,6 +1019,45 @@ module handle_render(what, legends) {
                     legend_rotation=LEGEND_ROTATION, legend_rotation2=LEGEND_ROTATION2,
                     legend_underset=LEGEND_UNDERSET, key_rotation=KEY_ROTATION);
             }
+        } else if (KEY_PROFILE == "mbk") {
+            difference() {
+                MBK_stem(
+                    stem_type="stem_top",
+                    wall_thickness=WALL_THICKNESS,
+                    wall_extra=STEM_SIDES_WALL_THICKNESS,
+                    wall_inset=STEM_WALLS_INSET,
+                    wall_tolerance=STEM_WALLS_TOLERANCE,
+                    key_length=KEY_LENGTH,
+                    key_width=KEY_WIDTH,
+                    height_extra=KEY_HEIGHT_EXTRA,
+                    dish_depth=DISH_DEPTH,
+                    inset=STEM_INSET,
+                    stem_taper=STEM_TAPER,
+                depth=STEM_HEIGHT,
+                    dish_thickness=DISH_THICKNESS,
+                    dish_invert=DISH_INVERT,
+                    dish_fn=DISH_FN,
+                    dish_corner_fn=DISH_CORNER_FN,
+                    flat_support=STEM_FLAT_SUPPORT,
+                    support_distance=STEM_SUPPORT_DISTANCE,
+                    side_support_thickness=STEM_SIDE_SUPPORT_THICKNESS,
+                    side_supports=STEM_SIDE_SUPPORTS,
+                    outside_tolerance_x=STEM_OUTSIDE_TOLERANCE_X,
+                    outside_tolerance_y=STEM_OUTSIDE_TOLERANCE_Y,
+                    inside_tolerance=STEM_INSIDE_TOLERANCE,
+                    locations=STEM_LOCATIONS,
+                    key_rotation=KEY_ROTATION,
+                    hollow=STEM_HOLLOW,
+                    uniform_wall_thickness=UNIFORM_WALL_THICKNESS);
+                just_legends(height=KEY_HEIGHT+KEY_HEIGHT_EXTRA,
+                    dish_tilt=DISH_TILT, dish_tilt_curve=DISH_TILT_CURVE,
+                    polygon_layers=POLYGON_LAYERS, legends=legends,
+                    legend_font_sizes=LEGEND_FONT_SIZES, legend_fonts=LEGEND_FONTS,
+                    legend_trans=LEGEND_TRANS, legend_trans2=LEGEND_TRANS2,
+                    legend_scale=LEGEND_SCALE,
+                    legend_rotation=LEGEND_ROTATION, legend_rotation2=LEGEND_ROTATION2,
+                    legend_underset=LEGEND_UNDERSET, key_rotation=KEY_ROTATION);
+            }
         } else {
             difference() {
                 stem_top_using_globals();
@@ -1125,6 +1225,26 @@ module handle_render(what, legends) {
                 homing_dot_z=HOMING_DOT_Z,
                 key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
                 uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG);
+        } else if (KEY_PROFILE == "mbk") {
+            MBK_keycap(row=KEY_ROW, length=KEY_LENGTH, width=KEY_WIDTH,
+                height_extra=KEY_HEIGHT_EXTRA, wall_thickness=WALL_THICKNESS,
+                stem_clips=STEM_SNAP_FIT, stem_walls_inset=STEM_WALLS_INSET,
+                stem_walls_tolerance=STEM_WALLS_TOLERANCE,
+                legends=legends, legend_font_sizes=LEGEND_FONT_SIZES,
+                legend_fonts=LEGEND_FONTS,
+                legend_trans=LEGEND_TRANS, legend_trans2=LEGEND_TRANS2,
+                legend_scale=LEGEND_SCALE, legend_carved=LEGEND_CARVED,
+                legend_rotation=LEGEND_ROTATION, legend_rotation2=LEGEND_ROTATION2,
+                polygon_layers=POLYGON_LAYERS,
+                dish_fn=DISH_FN, dish_corner_fn=DISH_CORNER_FN,
+                dish_thickness=DISH_THICKNESS,
+                visualize_legends=VISUALIZE_LEGENDS, legend_underset=LEGEND_UNDERSET,
+                homing_dot_length=HOMING_DOT_LENGTH, homing_dot_width=HOMING_DOT_WIDTH,
+                homing_dot_x=HOMING_DOT_X, homing_dot_y=HOMING_DOT_Y,
+                homing_dot_z=HOMING_DOT_Z,
+                key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
+                uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG,
+                        wall_taper=WALL_TAPER);
         } else {
             key_using_globals(legends=legends);
         }
@@ -1280,10 +1400,33 @@ module handle_render(what, legends) {
                 homing_dot_z=HOMING_DOT_Z,
                 key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
                 uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG);
+        } else if (KEY_PROFILE == "mbk") {
+            %MBK_keycap(row=KEY_ROW, length=KEY_LENGTH, width=KEY_WIDTH,
+                height_extra=KEY_HEIGHT_EXTRA, wall_thickness=WALL_THICKNESS,
+                stem_clips=STEM_SNAP_FIT, stem_walls_inset=STEM_WALLS_INSET,
+                stem_walls_tolerance=STEM_WALLS_TOLERANCE,
+                legends=legends, legend_font_sizes=LEGEND_FONT_SIZES,
+                legend_fonts=LEGEND_FONTS,
+                legend_trans=LEGEND_TRANS, legend_trans2=LEGEND_TRANS2,
+                legend_scale=LEGEND_SCALE, legend_carved=LEGEND_CARVED,
+                legend_rotation=LEGEND_ROTATION, legend_rotation2=LEGEND_ROTATION2,
+                polygon_layers=POLYGON_LAYERS,
+                dish_fn=DISH_FN, dish_corner_fn=DISH_CORNER_FN,
+                dish_thickness=DISH_THICKNESS,
+                visualize_legends=VISUALIZE_LEGENDS, legend_underset=LEGEND_UNDERSET,
+                homing_dot_length=HOMING_DOT_LENGTH, homing_dot_width=HOMING_DOT_WIDTH,
+                homing_dot_x=HOMING_DOT_X, homing_dot_y=HOMING_DOT_Y,
+                homing_dot_z=HOMING_DOT_Z,
+                key_rotation=KEY_ROTATION, dish_invert=DISH_INVERT,
+                uniform_wall_thickness=UNIFORM_WALL_THICKNESS, debug=DEBUG,
+                        wall_taper=WALL_TAPER);
         } else {
             %key_using_globals(legends=legends);
         }
     } else if (what=="stem") {
+        // The levitator (magnet holder) is built into the stem itself; see stems.scad
+        $levitator = [LEVITATOR_MAGNET_DIAMETER, LEVITATOR_MAGNET_HEIGHT, LEVITATOR_MAGNET_OFFSET,
+            LEVITATOR_MAGNET_DIAMETER_TOLERANCE, LEVITATOR_MAGNET_HEIGHT_TOLERANCE, LEVITATOR_MAGNET_WALL_THICKNESS];
         color("white")
         if (KEY_PROFILE == "dsa") {
             DSA_stem(
@@ -1511,6 +1654,36 @@ module handle_render(what, legends) {
                 locations=STEM_LOCATIONS,
                 key_rotation=KEY_ROTATION,
                 hollow=STEM_HOLLOW,
+                uniform_wall_thickness=UNIFORM_WALL_THICKNESS);
+        } else if (KEY_PROFILE == "mbk") {
+            MBK_stem(
+                stem_type=STEM_TYPE,
+                wall_thickness=WALL_THICKNESS,
+                wall_extra=STEM_SIDES_WALL_THICKNESS,
+                wall_inset=STEM_WALLS_INSET,
+                wall_tolerance=STEM_WALLS_TOLERANCE,
+                key_length=KEY_LENGTH,
+                key_width=KEY_WIDTH,
+                height_extra=KEY_HEIGHT_EXTRA,
+                inset=STEM_INSET,
+                stem_taper=STEM_TAPER,
+                depth=STEM_HEIGHT,
+                dish_thickness=DISH_THICKNESS,
+                dish_invert=DISH_INVERT,
+                dish_fn=DISH_FN,
+                dish_corner_fn=DISH_CORNER_FN, // Ignored (always 4)
+                corner_radius=STEM_CORNER_RADIUS, // Of the stem; not the keycap
+                flat_support=STEM_FLAT_SUPPORT,
+                support_distance=STEM_SUPPORT_DISTANCE,
+                side_support_thickness=STEM_SIDE_SUPPORT_THICKNESS,
+                side_supports=STEM_SIDE_SUPPORTS,
+                outside_tolerance_x=STEM_OUTSIDE_TOLERANCE_X,
+                outside_tolerance_y=STEM_OUTSIDE_TOLERANCE_Y,
+                inside_tolerance=STEM_INSIDE_TOLERANCE,
+                locations=STEM_LOCATIONS,
+                key_rotation=KEY_ROTATION,
+                hollow=STEM_HOLLOW,
+                debug=DEBUG,
                 uniform_wall_thickness=UNIFORM_WALL_THICKNESS);
         } else { // Use globals
             stem_using_globals();

@@ -6,6 +6,20 @@ use <legends.scad>
 // CONSTANTS
 KEY_UNIT = 19.05; // Square that makes up the entire space of a key
 
+/* Moves a [[z,r],...] side profile inward by `d`.  Under corner_radius_lock the shape is
+   offset(r=R(z)) around a *fixed* rectangle, so an inset shape has to keep the same
+   rectangle and shrink R -- NOT shrink `length` and scale `corner_radius`, which changes
+   the rectangle and can make the "inset" shape come out bigger than the original. */
+function offset_profile(profile, d) = [for (p = profile) [p[0], p[1]-d]];
+
+/* Draft a side profile: shrink R by tan(angle) per mm of height, measured from z=0.  Used
+   on the *interior* profile to give the cavity a draft angle, so its walls aren't square to
+   the roof.  Printed on its side that turns the cavity's top wall from a flat ceiling laid
+   over air into a slope at `angle`.  The cost is wall thickness: the walls stay
+   wall_thickness at the open bottom and thicken toward the roof by tan(angle) per mm. */
+function taper_profile(profile, angle) =
+    [for (p = profile) [p[0], p[1] - p[0]*tan(angle)]];
+
 // Draws the keycap without legends (because we need to do an intersection() of the keycap+legends to make sure legends conform to the correct shape)
 module _poly_keycap(height=9.0, length=18, width=18,
   wall_thickness=1.25, top_difference=6, top_x=0, top_y=0, dish_type="cylinder", 
@@ -15,7 +29,15 @@ module _poly_keycap(height=9.0, length=18, width=18,
   polygon_layers=5, polygon_layer_rotation=10, polygon_curve=0, polygon_edges=4,
   corner_radius=0.5, corner_radius_curve=0, polygon_rotation=false,
   dish_division_x=4, dish_division_y=1, // Fancy schmancy control over spherical inverted dishes
-  dish_invert=false, debug=false) {
+  dish_invert=false, debug=false,
+    corner_radius_lock=false,
+    // profile: [[z,r],...] explicit side profile; overrides polygon_curve.
+    // Needs corner_radius_lock=true, dish_tilt=0 and top_x/top_y=0
+    profile=[],
+    // dish_sphere: [radius, center_z] overriding the derived dish sphere
+    dish_sphere=[],
+    // profile_interior/interior_dish_sphere: a genuinely offset interior (poly_keycap only)
+    profile_interior=[], interior_dish_sphere=[]) {
     layer_x_adjust = top_x/polygon_layers;
     layer_y_adjust = top_y/polygon_layers;
     layer_tilt_adjust = dish_tilt/polygon_layers;
@@ -24,8 +46,11 @@ module _poly_keycap(height=9.0, length=18, width=18,
     // This (reduction_factor and height_adjust) attempts to make up for the fact that when you rotate a rectangle the corner goes *up* (not perfect but damned close!):
     reduction_factor = dish_tilt_curve ? 2.25 : 2.35;
     height_adjust = ((abs(width * sin(dish_tilt)) + abs(height * cos(dish_tilt))) - height)/polygon_layers/reduction_factor;
+    // An explicit `profile` overrides polygon_curve/corner_radius entirely: it *is*
+    // the side profile that gets revolved around the corners.  See MBK_side_profile().
+    profile_layers = len(profile) ? len(profile)-1 : polygon_layers;
     difference() {
-        for (l=[0:polygon_layers-1]) {
+        for (l=[0:profile_layers-1]) {
             layer_height_adjust_below = (height_adjust*l);
             layer_height_adjust_above = (height_adjust*(l+1));
             tilt_below_curved = dish_tilt_curve ? layer_tilt_adjust * l: 0;
@@ -34,21 +59,37 @@ module _poly_keycap(height=9.0, length=18, width=18,
             tilt_above_straight = dish_tilt_curve ? 0: layer_tilt_adjust * (l+1);
             tilt_below = layer_tilt_adjust * l;
             tilt_above = layer_tilt_adjust * (l+1);
-            extra_corner_radius_below = (corner_radius*corner_radius_curve/polygon_layers)*l;
-            extra_corner_radius_above = (corner_radius*corner_radius_curve/polygon_layers)*(l+1);
-            corner_radius_below = corner_radius + extra_corner_radius_below;
-            corner_radius_above = corner_radius + extra_corner_radius_above;
             reduction_factor_below = polygon_slice(l, polygon_curve, total_steps=polygon_layers);
             reduction_factor_above = polygon_slice(l+1, polygon_curve, total_steps=polygon_layers);
-            curve_val_below = (top_difference - reduction_factor_below) * (l/polygon_layers);
-            curve_val_above = (top_difference - reduction_factor_above) * ((l+1)/polygon_layers);
+            curve_val_below = len(profile)
+                ? (corner_radius - profile[l][1])*2
+                : (top_difference - reduction_factor_below) * (l/polygon_layers);
+            curve_val_above = len(profile)
+                ? (corner_radius - profile[l+1][1])*2
+                : (top_difference - reduction_factor_above) * ((l+1)/polygon_layers);
+            // Layer heights come from the profile too, so its breakpoints (the tangent
+            // points of any arcs) land exactly on a layer instead of being chorded over
+            z_below = len(profile) ? profile[l][0] : l_height*l-layer_height_adjust_below;
+            z_above = len(profile) ? profile[l+1][0] : l_height*(l+1)-layer_height_adjust_above;
+            extra_corner_radius_below = (corner_radius*corner_radius_curve/polygon_layers)*l;
+            extra_corner_radius_above = (corner_radius*corner_radius_curve/polygon_layers)*(l+1);
+            // corner_radius_lock holds the corner arcs' *centers* still (instead of
+            // their radius) so every layer is offset(r=R) around one fixed rectangle.
+            // That turns the corners into a true 90-degree revolve of the side profile,
+            // which is how low-profile caps like MBK are actually shaped.
+            corner_radius_below = corner_radius_lock
+                ? max(0.01, corner_radius - curve_val_below/2)
+                : corner_radius + extra_corner_radius_below;
+            corner_radius_above = corner_radius_lock
+                ? max(0.01, corner_radius - curve_val_above/2)
+                : corner_radius + extra_corner_radius_above;
             if (polygon_rotation) {
                 hull() {
                     rotate([tilt_below_curved,0,polygon_layer_rotation*l]) {
                         translate([
                           layer_x_adjust*l,
                           layer_y_adjust*l,
-                          l_height*l-layer_height_adjust_below])
+                          z_below])
                             rotate([tilt_below_straight,0,0]) {
                                 if (polygon_edges==4) { // Normal key
                                     xy = [length-curve_val_below,width-curve_val_below];
@@ -66,7 +107,7 @@ module _poly_keycap(height=9.0, length=18, width=18,
                         translate([
                           layer_x_adjust*(l+1),
                           layer_y_adjust*(l+1),
-                          l_height*(l+1)-layer_height_adjust_above]) 
+                          z_above]) 
                             rotate([tilt_above_straight,0,0]) {
                                 if (polygon_edges==4) { // Normal key
                                     xy = [length-curve_val_above,width-curve_val_above];
@@ -90,7 +131,7 @@ module _poly_keycap(height=9.0, length=18, width=18,
                             translate([
                               layer_x_adjust*l,
                               layer_y_adjust*l,
-                              l_height*l-layer_height_adjust_below]) 
+                              z_below]) 
                                 rotate([tilt_below_straight,0,0]) {
                                     if (polygon_edges==4) { // Normal key
                                         xy = [length-curve_val_below,width-curve_val_below];
@@ -111,7 +152,7 @@ module _poly_keycap(height=9.0, length=18, width=18,
                             translate([
                               layer_x_adjust*(l+1),
                               layer_y_adjust*(l+1),
-                              l_height*(l+1)-layer_height_adjust_above]) 
+                              z_above]) 
                                 rotate([tilt_above_straight,0,0]) {
                                     if (polygon_edges==4) { // Normal key
                                         xy = [length-curve_val_above,width-curve_val_above];
@@ -158,7 +199,7 @@ module _poly_keycap(height=9.0, length=18, width=18,
                                 translate([
                                   layer_x_adjust*l,
                                   layer_y_adjust*l,
-                                  l_height*l-layer_height_adjust_below]) 
+                                  z_below]) 
                                     rotate([tilt_below_straight,0,0]) {
                                         if (polygon_edges==4) { // Normal key
                                             xy = [length-curve_val_below,width-curve_val_below];
@@ -180,7 +221,7 @@ module _poly_keycap(height=9.0, length=18, width=18,
                             translate([
                               layer_x_adjust*(l+1),
                               layer_y_adjust*(l+1),
-                              l_height*(l+1)-layer_height_adjust_above]) 
+                              z_above]) 
                                 rotate([tilt_above_straight,0,0]) {
                                     if (polygon_edges==4) { // Normal key
                                         xy = [length-curve_val_above,width-curve_val_above];
@@ -316,7 +357,11 @@ module _poly_keycap(height=9.0, length=18, width=18,
         tilt_above_straight = dish_tilt_curve ? 0 : layer_tilt_adjust * polygon_layers;
         z_adjust = height_adjust*(polygon_layers+2);
         extra_corner_radius = (corner_radius*corner_radius_curve/polygon_layers)*polygon_layers;
-        corner_radius_up_top = corner_radius + extra_corner_radius;
+        corner_radius_up_top = len(profile)
+            ? profile[len(profile)-1][1]
+            : (corner_radius_lock
+                ? max(0.01, corner_radius - top_difference/2)
+                : corner_radius + extra_corner_radius);
         if (!dish_invert) { // Inverted dishes aren't subtracted like this
             if (dish_type == "inv_pyramid") {
                 rotate([tilt_above_curved,0,0])
@@ -347,10 +392,15 @@ module _poly_keycap(height=9.0, length=18, width=18,
                 adjusted_key_width = width - top_difference;
                 adjusted_dimension = length > width ? adjusted_key_length : adjusted_key_width;
                 rad = dish_depth > 0 ? (pow(adjusted_dimension, 2) + 4 * pow(dish_depth, 2)) / (8 * dish_depth) : 0;
+                // dish_sphere=[radius,center_z] overrides the derived sphere, so a caller can
+                // place one exactly concentric with another (that's what makes a
+                // uniform-thickness roof possible)
+                sph_r = len(dish_sphere) ? dish_sphere[0] : rad*2;
+                sph_z = len(dish_sphere) ? dish_sphere[1] : rad*2+height-dish_depth+dish_z-z_adjust;
                 rotate([tilt_above_curved,0,0])
-                    translate([dish_x+top_x,dish_y+top_y,rad*2+height-dish_depth+dish_z-z_adjust])
+                    translate([dish_x+top_x,dish_y+top_y,sph_z])
                         rotate([tilt_above_straight,0,0])
-                            sphere(r=rad*2, $fn=dish_fn);
+                            sphere(r=sph_r, $fn=dish_fn);
             }
         }
     }
@@ -374,7 +424,15 @@ module poly_keycap(height=9.0, length=18, width=18,
   homing_dot_length=0, homing_dot_width=0,
   homing_dot_x=0, homing_dot_y=0, homing_dot_z=0,
   visualize_legends=false, polygon_rotation=false, key_rotation=[0,0,0],
-  dish_invert=false, uniform_wall_thickness=true, debug=false) {
+  dish_invert=false, uniform_wall_thickness=true, debug=false,
+    corner_radius_lock=false,
+    // profile: [[z,r],...] explicit side profile; overrides polygon_curve.
+    // Needs corner_radius_lock=true, dish_tilt=0 and top_x/top_y=0
+    profile=[],
+    // dish_sphere: [radius, center_z] overriding the derived dish sphere
+    dish_sphere=[],
+    // profile_interior/interior_dish_sphere: a genuinely offset interior (poly_keycap only)
+    profile_interior=[], interior_dish_sphere=[]) {
     layer_tilt_adjust = dish_tilt/polygon_layers;
     // Inverted dish means we need to make the legend a little taller
     legend_inverted_dish_adjustment = dish_invert ? dish_depth*1.25 : 0;
@@ -409,7 +467,10 @@ module poly_keycap(height=9.0, length=18, width=18,
                 dish_type=dish_type, corner_radius=corner_radius,
                 dish_division_x=dish_division_x, dish_division_y=dish_division_y,
                 corner_radius_curve=corner_radius_curve, polygon_rotation=polygon_rotation,
-                dish_invert=dish_invert);
+                dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+                    dish_sphere=dish_sphere);
             tilt_above_curved = dish_tilt_curve ? layer_tilt_adjust * polygon_layers : 0;
             // Take care of the legends
             for (i=[0:1:len(legends)-1]) {
@@ -452,7 +513,10 @@ module poly_keycap(height=9.0, length=18, width=18,
                                                 dish_type=dish_type, corner_radius=corner_radius,
                                                 corner_radius_curve=corner_radius_curve,
                                                 polygon_rotation=polygon_rotation,
-                                                dish_invert=dish_invert);
+                                                dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+                    dish_sphere=dish_sphere);
                                     }
                                 }
                     }
@@ -485,7 +549,10 @@ module poly_keycap(height=9.0, length=18, width=18,
                                                 dish_type=dish_type, corner_radius=corner_radius,
                                                 corner_radius_curve=corner_radius_curve,
                                                 polygon_rotation=polygon_rotation,
-                                                dish_invert=dish_invert);
+                                                dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+                    dish_sphere=dish_sphere);
                                     }
                                 }
                                 _poly_keycap(
@@ -507,13 +574,43 @@ module poly_keycap(height=9.0, length=18, width=18,
                                     dish_type=dish_type, corner_radius=corner_radius,
                                     corner_radius_curve=corner_radius_curve,
                                     polygon_rotation=polygon_rotation,
-                                    dish_invert=dish_invert);
+                                    dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+                    dish_sphere=dish_sphere);
                     }
                 }
             }
             // Interior cutout (i.e. make room inside the keycap)
             // TODO: Add support for snap-fit stems with uniform_wall_thickness
-            if (uniform_wall_thickness) { // Make the interior match the shape of the dish
+            if (uniform_wall_thickness && len(profile_interior)) {
+                // A *real* uniform wall: profile_interior is the side profile offset inward
+                // by wall_thickness in the (radius,z) plane, and interior_dish_sphere is
+                // concentric with the outer dish.  The branch below only shrinks the whole
+                // keycap, which leaves the chamfer and the roof thinner than the sides.
+                // NOTE: corner_radius stays the *outer* value on purpose -- under
+                // corner_radius_lock it fixes the rectangle both profiles are swept around.
+                translate([0,0,-0.001]) _poly_keycap(
+                    height=height, length=length, width=width,
+                    wall_thickness=wall_thickness,
+                    profile=profile_interior,
+                    dish_sphere=interior_dish_sphere,
+                    corner_radius=corner_radius, corner_radius_lock=true,
+                    top_difference=top_difference, top_x=top_x, top_y=top_y,
+                    dish_type=dish_type, dish_depth=dish_depth,
+                    dish_x=dish_x, dish_y=dish_y, dish_z=dish_z,
+                    dish_thickness=dish_thickness,
+                    dish_fn=dish_fn, dish_corner_fn=dish_corner_fn,
+                    dish_division_x=dish_division_x, dish_division_y=dish_division_y,
+                    dish_invert=dish_invert, dish_tilt=0,
+                    // polygon_layer_rotation defaults to 10 in _poly_keycap(); leaving it
+                    // out builds the cavity as a *twisted* stack whose rotated corners
+                    // swing out through the walls.  Must track the outer keycap.
+                    polygon_layer_rotation=polygon_layer_rotation,
+                    polygon_rotation=polygon_rotation,
+                    corner_radius_curve=corner_radius_curve,
+                    polygon_layers=polygon_layers, polygon_edges=polygon_edges);
+            } else if (uniform_wall_thickness) { // Make the interior match the shape of the dish
                 translate([0,0,-0.001]) {
                     _poly_keycap(
                         height=height-wall_thickness, length=length-wall_thickness*2,
@@ -533,14 +630,17 @@ module poly_keycap(height=9.0, length=18, width=18,
                         dish_division_x=dish_division_x, dish_division_y=dish_division_y,
                         corner_radius_curve=corner_radius_curve,
                         polygon_rotation=polygon_rotation,
-                        dish_invert=dish_invert);
+                        dish_invert=dish_invert,
+                    corner_radius_lock=corner_radius_lock,
+                    profile=profile,
+                    dish_sphere=dish_sphere);
                 }
                 if (stem_clips) {
                     warning("STEM_SNAP_FIT/stem_clips does not currently wortk with UNIFORM_WALL_THICKNESS");
                 }
             } else { // Trapezoidal interior cutout (keeps things simple)
                 difference() {
-                    corner_radius_factor = ((corner_radius*corner_radius_curve/polygon_layers)*polygon_layers)/1.5;
+                    corner_radius_factor = corner_radius_lock ? 0 : ((corner_radius*corner_radius_curve/polygon_layers)*polygon_layers)/1.5;
                     translate([0,0,-0.001]) difference() {
                         squarish_rpoly(
                             xy1=[length-wall_thickness*2,width-wall_thickness*2],
